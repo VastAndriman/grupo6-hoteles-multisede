@@ -1,0 +1,3 @@
+\getenv mysql_password MYSQL_PASSWORD
+\getenv montanita_lector_password MONTANITA_LECTOR_PASSWORD
+\ir 13_manta_vista_global.sql

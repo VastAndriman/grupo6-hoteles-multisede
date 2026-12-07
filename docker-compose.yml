@@ -1,0 +1,120 @@
+name: grupo6-entrega
+x-db-env: &db-env
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Complete .env}
+  MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Complete .env}
+  MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?Complete .env}
+services:
+  manta:
+    build:
+      context: .
+      dockerfile: Dockerfile.manta
+    image: grupo6-manta-fdw:16
+    command: ["postgres", "-c", "max_prepared_transactions=10"]
+    environment:
+      POSTGRES_DB: hotel_manta
+      POSTGRES_USER: hotel_admin
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Complete .env}
+    volumes:
+      - manta_data:/var/lib/postgresql/data
+      - ./sql/ddl/manta:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U hotel_admin -d hotel_manta"]
+      interval: 3s
+      timeout: 3s
+      retries: 60
+  crucita:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: hotel_crucita
+      MYSQL_USER: hotel_app
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Complete .env}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Complete .env}
+    volumes:
+      - crucita_data:/var/lib/mysql
+      - ./sql/ddl/crucita:/docker-entrypoint-initdb.d:ro
+    networks:
+      default:
+        aliases: [hotel_crucita_playa]
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_PASSWORD\" mysql -h 127.0.0.1 -u hotel_app hotel_crucita -e 'SELECT 1 FROM habitaciones LIMIT 1'"]
+      interval: 3s
+      timeout: 4s
+      retries: 60
+  montanita:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?Complete .env}
+      MSSQL_RPC_PORT: "13500"
+      MSSQL_DTC_TCP_PORT: "51000"
+    volumes:
+      - montanita_data:/var/opt/mssql
+    networks:
+      default:
+        aliases: [hotel_montanita_hostal]
+    healthcheck:
+      test: ["CMD-SHELL", "SQLCMDPASSWORD=\"$$MSSQL_SA_PASSWORD\" /opt/mssql-tools18/bin/sqlcmd -C -b -S tcp:127.0.0.1,1433 -U sa -Q 'SELECT 1' >/dev/null"]
+      interval: 4s
+      timeout: 5s
+      retries: 60
+  preparar-montanita:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    depends_on:
+      montanita:
+        condition: service_healthy
+    environment:
+      SQLCMDPASSWORD: ${MSSQL_SA_PASSWORD:?Complete .env}
+      LECTOR_PASSWORD: ${MONTANITA_LECTOR_PASSWORD:?Complete .env}
+    volumes:
+      - ./sql:/sql:ro
+      - ./ops:/ops:ro
+    entrypoint: ["/bin/bash", "/ops/montanita.sh"]
+  preparar-federacion:
+    image: grupo6-manta-fdw:16
+    depends_on:
+      manta:
+        condition: service_healthy
+      crucita:
+        condition: service_healthy
+      preparar-montanita:
+        condition: service_completed_successfully
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Complete .env}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Complete .env}
+      MONTANITA_LECTOR_PASSWORD: ${MONTANITA_LECTOR_PASSWORD:?Complete .env}
+    volumes:
+      - ./sql:/sql:ro
+    entrypoint: ["psql", "-X", "-v", "ON_ERROR_STOP=1", "-h", "manta", "-U", "hotel_admin", "-d", "hotel_manta", "-f", "/sql/federacion/00_instalar.psql"]
+  trino:
+    image: trinodb/trino:470
+    user: "1000:1000"
+    environment: *db-env
+    depends_on:
+      preparar-federacion:
+        condition: service_completed_successfully
+    volumes:
+      - ./trino/etc/node.properties:/etc/trino/node.properties:ro
+      - ./trino/etc/config.properties:/etc/trino/config.properties:ro
+      - ./trino/etc/catalog:/etc/trino/catalog:ro
+      - ./sql/federacion:/consultas:ro
+  coordinador:
+    profiles: [demo]
+    build: ./coordinador-jdbc
+    depends_on:
+      preparar-federacion:
+        condition: service_completed_successfully
+    environment: *db-env
+    command: ["CoordinadorXa"]
+  vip:
+    profiles: [demo]
+    build: ./coordinador-jdbc
+    depends_on:
+      preparar-federacion:
+        condition: service_completed_successfully
+    environment: *db-env
+    command: ["ReplicadorVip"]
+volumes:
+  manta_data:
+  crucita_data:
+  montanita_data:
