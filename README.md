@@ -18,3 +18,5 @@ Se esperan seis habitaciones, dos por sede. Las bases usan un proyecto Docker se
 - `sql/federacion`: consulta global desde PostgreSQL y consultas Trino.
 - `coordinador-jdbc`: coordinador XA y replicador VIP.
 - [Sustentación en vivo](SUSTENTACION.md)
+
+[Informe técnico del laboratorio](informe/Informe_Tecnico_Grupo_6.docx)
